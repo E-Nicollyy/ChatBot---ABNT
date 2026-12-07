@@ -10,6 +10,7 @@ const express = require("express");
 const multer = require("multer");
 const mammoth = require("mammoth");
 const pdfParse = require("pdf-parse");
+const { GoogleGenAI } = require("@google/genai");
 
 const {
   Document,
@@ -24,53 +25,48 @@ const {
 } = require("docx");
 
 // ==========================================
-// CONFIGURAÇÃO DA API (Azure AI Foundry)
+// CONFIGURAÇÃO DA API (Google Gemini)
 // ==========================================
-const AZURE_AI_ENDPOINT = (process.env.AZURE_AI_ENDPOINT || "").replace(/\/+$/, "");
-const AZURE_AI_KEY = process.env.AZURE_AI_KEY;
-const AZURE_AI_MODEL = process.env.AZURE_AI_MODEL;
+const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
 
-if (!AZURE_AI_ENDPOINT || !AZURE_AI_KEY || !AZURE_AI_MODEL) {
-  console.warn(
-    "[AVISO] Configure AZURE_AI_ENDPOINT, AZURE_AI_KEY e AZURE_AI_MODEL no arquivo .env antes de usar a IA."
-  );
+if (!GOOGLE_API_KEY) {
+  console.warn("[AVISO] Configure GOOGLE_API_KEY no arquivo .env antes de usar a IA.");
 }
 
+const ai = new GoogleGenAI({ apiKey: GOOGLE_API_KEY });
+
+// Modelos em ordem de preferência: se um falhar (503, 429, 404, timeout),
+// tenta o próximo da lista.
+const MODELOS = [
+  "gemini-3.8-flash",
+  "gemini-3.6-flash",
+  "gemini-3.1-flash-lite",
+];
+
+const TIMEOUT_MS = 60000; // 60s por tentativa (textos acadêmicos são longos)
+
 /**
- * Chama o endpoint de chat completions da Azure AI Foundry
- * (equivalente à função chamar_gemini do script Python original).
+ * Chama o Gemini com fallback entre modelos
+ * (mesma assinatura da versão anterior: recebe o prompt, devolve texto).
  */
 async function chamarIA(promptTexto) {
-  const url = `${AZURE_AI_ENDPOINT}/chat/completions`;
+  let ultimoErro = null;
 
-  const body = {
-    model: AZURE_AI_MODEL,
-    messages: [{ role: "user", content: promptTexto }],
-  };
-
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "api-key": AZURE_AI_KEY,
-        // Algumas configurações da Azure AI Foundry (Entra ID) esperam Bearer
-        // em vez de api-key. Se necessário, troque a linha acima por:
-        // "Authorization": `Bearer ${AZURE_AI_KEY}`,
-      },
-      body: JSON.stringify(body),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      return `Erro na API (${response.status}): ${JSON.stringify(data)}`;
+  for (const modelo of MODELOS) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelo,
+        contents: promptTexto,
+        config: { httpOptions: { timeout: TIMEOUT_MS } },
+      });
+      return response.text ?? "";
+    } catch (e) {
+      ultimoErro = e;
+      console.warn(`[Gemini] ${modelo} falhou: ${e.message}`);
     }
-
-    return data.choices?.[0]?.message?.content ?? "";
-  } catch (e) {
-    return `Falha na requisição: ${e.message}`;
   }
+
+  return `Erro na API: todos os modelos falharam. Último erro: ${ultimoErro?.message}`;
 }
 
 // ==========================================
