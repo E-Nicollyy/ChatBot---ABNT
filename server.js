@@ -27,7 +27,16 @@ const {
 // ==========================================
 // CONFIGURAÇÃO DA API (Google Gemini)
 // ==========================================
-const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
+const GOOGLE_API_KEY = (process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY || "")
+  .trim()
+  .replace(/^["']|["']$/g, "");
+
+console.log(
+  "[DEBUG] chave definida?", !!GOOGLE_API_KEY,
+  "| tamanho:", GOOGLE_API_KEY.length,
+  "| variáveis parecidas:", Object.keys(process.env).filter(k => /GOOGLE|GEMINI|API_KEY/i.test(k))
+);
+
 
 if (!GOOGLE_API_KEY) {
   console.warn("[AVISO] Configure GOOGLE_API_KEY no arquivo .env antes de usar a IA.");
